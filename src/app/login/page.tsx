@@ -193,7 +193,7 @@ export default function LoginPage() {
           <div>
             <p className="mb-3 text-sm font-medium text-[#B0781E]">{recovering || passwordRecovery ? "Acesso à sua conta" : signup ? "Comece por aqui" : "Sua operação imobiliária, em um só lugar"}</p>
             <h2 className="text-[30px] font-semibold leading-tight tracking-[-0.035em] text-slate-900">
-              {passwordRecovery ? "Crie uma nova senha" : recovering ? "Recupere sua senha" : signup ? "Cadastre sua imobiliária" : "Boas-vindas de volta"}
+              {passwordRecovery ? "Crie uma nova senha" : recovering ? "Recupere sua senha" : signup ? inviteToken ? "Entre para a equipe" : accountKind === "autonomo" ? "Crie sua conta profissional" : "Cadastre sua imobiliária" : "Boas-vindas de volta"}
             </h2>
             <p className="mt-2.5 text-[15px] leading-6 text-slate-500">
               {passwordRecovery
@@ -248,7 +248,7 @@ export default function LoginPage() {
             {success && <p role="status" className="rounded-lg border border-emerald-100 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">{success}</p>}
 
             <button type="submit" disabled={busy} className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#C68B2C] px-4 text-sm font-semibold text-white shadow-sm transition duration-150 hover:bg-[#B0781E] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-500/20 disabled:cursor-not-allowed disabled:opacity-60">
-              {busy ? <><LoaderCircle size={17} className="animate-spin" /> Aguarde...</> : <>{passwordRecovery ? "Salvar nova senha" : recovering ? "Enviar link de recuperação" : signup ? "Criar conta da imobiliária" : "Entrar na plataforma"}<ArrowRight size={17} /></>}
+              {busy ? <><LoaderCircle size={17} className="animate-spin" /> Aguarde...</> : <>{passwordRecovery ? "Salvar nova senha" : recovering ? "Enviar link de recuperação" : signup ? inviteToken ? "Criar acesso à equipe" : "Criar conta" : "Entrar na plataforma"}<ArrowRight size={17} /></>}
             </button>
           </form>
 
@@ -259,7 +259,7 @@ export default function LoginPage() {
               <p className="text-sm text-slate-500">
                 {signup ? "Já tem uma conta? " : "Ainda não tem conta? "}
                 <button type="button" onClick={() => changeMode(signup ? "login" : "signup")} className="font-semibold text-[#9A6718] transition hover:text-[#754C10]">
-                  {signup ? "Entrar" : "Cadastre sua imobiliária"}
+                  {signup ? "Entrar" : "Criar conta"}
                 </button>
               </p>
             )}
