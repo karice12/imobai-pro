@@ -37,6 +37,10 @@ export async function GET() {
       qrcode,
     });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Falha ao consultar a conexão." }, { status: 502 });
+    const missingConfig = error instanceof Error && error.message.startsWith("Configure EVOLUTION_API_URL");
+    return NextResponse.json({
+      error: missingConfig ? "A Evolution não está configurada neste servidor. Configure uma URL HTTPS acessível pela plataforma." : "A Evolution não respondeu neste servidor. Verifique a conexão da integração.",
+      code: missingConfig ? "evolution_not_configured" : "evolution_unavailable",
+    }, { status: 502 });
   }
 }
