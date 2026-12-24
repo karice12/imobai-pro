@@ -26,15 +26,21 @@ export async function POST() {
     // navegador poderia vincular esta conta à instância de outra imobiliária.
     const instance = companyInstanceName(ctx.company.id);
 
-    let createResponse = await fetch(`${base}/instance/create`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: key },
-      body: JSON.stringify({ instanceName: instance, qrcode: true, integration: "WHATSAPP-BAILEYS" }),
-      cache: "no-store",
+    const existingResponse = await fetch(`${base}/instance/connectionState/${encodeURIComponent(instance)}`, {
+      headers: { apikey: key }, cache: "no-store",
     });
-    let createPayload = await readJson(createResponse);
-    if (!createResponse.ok && !/already|exists|já existe/i.test(String(createPayload.message ?? createPayload.error ?? ""))) {
-      throw new Error(createPayload.message || createPayload.error || "A Evolution API não conseguiu criar a instância.");
+    let createPayload: any = {};
+    if (existingResponse.status === 404) {
+      const createResponse = await fetch(`${base}/instance/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: key },
+        body: JSON.stringify({ instanceName: instance, qrcode: true, integration: "WHATSAPP-BAILEYS" }),
+        cache: "no-store",
+      });
+      createPayload = await readJson(createResponse);
+      if (!createResponse.ok) throw new Error(createPayload.message || createPayload.error || "A Evolution API não conseguiu criar a instância.");
+    } else if (!existingResponse.ok) {
+      throw new Error("Não foi possível verificar a instância na Evolution API.");
     }
 
     await configureEvolutionWebhook(base, key, instance);
