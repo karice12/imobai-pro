@@ -1,14 +1,8 @@
-import type { NextConfig } from 'next';
+import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: '**',
-      },
-    ],
-  },
+  distDir: process.env.IMOB_LOCAL_BUILD_DIR || ".next",
+  turbopack: { root: process.cwd() },
 };
 
 export default nextConfig;

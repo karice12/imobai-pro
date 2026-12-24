@@ -1,225 +1,63 @@
-import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { NextResponse } from "next/server";
+import { companyInstanceName, configureEvolutionWebhook, evolutionConfig, getCompanyContext } from "@/lib/server/auth";
 
-const EVOLUTION_API_URL = process.env.EVOLUTION_API_URL;
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY;
+export const dynamic = "force-dynamic";
+
+function extractQr(payload: any): string {
+  const candidate = payload?.base64 ?? payload?.qrcode?.base64 ?? (typeof payload?.qrcode === "string" ? payload.qrcode : "");
+  if (typeof candidate !== "string") return "";
+  if (candidate.startsWith("data:image/")) return candidate;
+  return candidate.length > 100 ? `data:image/png;base64,${candidate}` : "";
+}
+
+async function readJson(response: Response) {
+  const text = await response.text();
+  try { return JSON.parse(text); } catch { return { message: text }; }
+}
 
 export async function POST() {
+  const ctx = await getCompanyContext();
+  if (ctx.response) return ctx.response;
+  if (ctx.role !== "owner") return NextResponse.json({error:"Somente o proprietário pode conectar o WhatsApp."},{status:403});
+
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { base, key } = evolutionConfig();
+    // O identificador é derivado da imobiliária autenticada. Um nome recebido do
+    // navegador poderia vincular esta conta à instância de outra imobiliária.
+    const instance = companyInstanceName(ctx.company.id);
 
-    if (!user) {
-      return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
-    }
-
-    const { data: imobiliaria, error: dbError } = await supabase
-      .from('imobiliarias')
-      .select('*')
-      .eq('user_id', user.id)
-      .single();
-
-    if (dbError || !imobiliaria) {
-      return NextResponse.json(
-        { error: 'Imobiliária não encontrada' },
-        { status: 404 }
-      );
-    }
-
-    const instanceName =
-      imobiliaria.whatsapp_instance || `imobai_${imobiliaria.id.replace(/-/g, '')}`;
-
-    if (!EVOLUTION_API_URL || !EVOLUTION_API_KEY) {
-      return NextResponse.json(
-        { error: 'Variáveis EVOLUTION_API_URL ou EVOLUTION_API_KEY não configuradas.' },
-        { status: 500 }
-      );
-    }
-
-    // 1. Tenta criar a instância (caso já exista, a Evolution API retorna erro controlado e seguimos para connect)
-    const createRes = await fetch(`${EVOLUTION_API_URL}/instance/create`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: EVOLUTION_API_KEY,
-      },
-      body: JSON.stringify({
-        instanceName,
-        qrcode: true,
-        integration: 'WHATSAPP-BAILEYS',
-      }),
+    let createResponse = await fetch(`${base}/instance/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: key },
+      body: JSON.stringify({ instanceName: instance, qrcode: true, integration: "WHATSAPP-BAILEYS" }),
+      cache: "no-store",
     });
-
-    let qrBase64: string | null = null;
-
-    if (createRes.ok) {
-      const createData = await createRes.json();
-      qrBase64 = createData?.qrcode?.base64 || createData?.base64 || null;
+    let createPayload = await readJson(createResponse);
+    if (!createResponse.ok && !/already|exists|já existe/i.test(String(createPayload.message ?? createPayload.error ?? ""))) {
+      throw new Error(createPayload.message || createPayload.error || "A Evolution API não conseguiu criar a instância.");
     }
 
-    // 2. Se não veio QR Code na criação (instância já existia), busca via /instance/connect
-    if (!qrBase64) {
-      const connectRes = await fetch(
-        `${EVOLUTION_API_URL}/instance/connect/${instanceName}`,
-        {
-          method: 'GET',
-          headers: {
-            apikey: EVOLUTION_API_KEY,
-          },
-        }
-      );
+    await configureEvolutionWebhook(base, key, instance);
+    const { error: saveError } = await ctx.supabase.from("imobiliarias").update({ whatsapp_instancia: instance }).eq("id", ctx.company.id);
+    if (saveError) throw new Error(`Não foi possível vincular a instância à imobiliária: ${saveError.message}`);
 
-      if (!connectRes.ok) {
-        return NextResponse.json(
-          { error: 'Falha ao consultar QR Code na Evolution API' },
-          { status: 502 }
-        );
-      }
-
-      const connectData = await connectRes.json();
-      qrBase64 = connectData?.base64 || connectData?.qrcode?.base64 || null;
-
-      // Verifica se já está conectada
-      if (connectData?.instance?.state === 'open') {
-        await supabase
-          .from('imobiliarias')
-          .update({
-            whatsapp_status: 'connected',
-            whatsapp_instance: instanceName,
-          })
-          .eq('id', imobiliaria.id);
-
-        return NextResponse.json({
-          status: 'connected',
-          instanceName,
-        });
-      }
+    let connectPayload: any = {};
+    let connectResponse: Response | null = null;
+    // Algumas versões da Evolution devolvem o QR no create; outras apenas no connect.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      connectResponse = await fetch(`${base}/instance/connect/${encodeURIComponent(instance)}`, {
+        headers: { apikey: key }, cache: "no-store",
+      });
+      connectPayload = await readJson(connectResponse);
+      if (!connectResponse.ok) throw new Error(connectPayload.message || connectPayload.error || "A Evolution API não conseguiu iniciar a conexão.");
+      if (extractQr(connectPayload) || connectPayload.instance?.state === "open" || connectPayload.state === "open") break;
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 900));
     }
 
-    await supabase
-      .from('imobiliarias')
-      .update({
-        whatsapp_status: 'connecting',
-        whatsapp_instance: instanceName,
-      })
-      .eq('id', imobiliaria.id);
-
-    return NextResponse.json({
-      status: 'connecting',
-      instanceName,
-      qrcode: qrBase64,
-    });
-  } catch (err) {
-    console.error('Erro /api/whatsapp/qrcode:', err);
-    return NextResponse.json(
-      { error: 'Erro interno ao processar conexão WhatsApp' },
-      { status: 500 }
-    );
-  }
-}
-
-export async function GET() {
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
-    }
-
-    const { data: imobiliaria } = await supabase
-      .from('imobiliarias')
-      .select('*')
-      .eq('user_id', user.id)
-      .single();
-
-    if (!imobiliaria?.whatsapp_instance || !EVOLUTION_API_URL || !EVOLUTION_API_KEY) {
-      return NextResponse.json({ status: imobiliaria?.whatsapp_status || 'disconnected' });
-    }
-
-    const stateRes = await fetch(
-      `${EVOLUTION_API_URL}/instance/connectionState/${imobiliaria.whatsapp_instance}`,
-      {
-        headers: { apikey: EVOLUTION_API_KEY },
-        cache: 'no-store',
-      }
-    );
-
-    if (stateRes.ok) {
-      const stateData = await stateRes.json();
-      const state = stateData?.instance?.state;
-
-      if (state === 'open') {
-        const ownerJid: string | undefined = stateData?.instance?.ownerJid;
-        const phoneNumber = ownerJid ? ownerJid.split('@')[0] : imobiliaria.whatsapp_number;
-
-        await supabase
-          .from('imobiliarias')
-          .update({
-            whatsapp_status: 'connected',
-            whatsapp_number: phoneNumber || null,
-          })
-          .eq('id', imobiliaria.id);
-
-        return NextResponse.json({
-          status: 'connected',
-          number: phoneNumber,
-        });
-      }
-    }
-
-    return NextResponse.json({ status: imobiliaria.whatsapp_status });
-  } catch {
-    return NextResponse.json({ status: 'disconnected' });
-  }
-}
-
-export async function DELETE() {
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
-    }
-
-    const { data: imobiliaria } = await supabase
-      .from('imobiliarias')
-      .select('*')
-      .eq('user_id', user.id)
-      .single();
-
-    if (!imobiliaria) {
-      return NextResponse.json({ error: 'Imobiliária não encontrada' }, { status: 404 });
-    }
-
-    if (imobiliaria.whatsapp_instance && EVOLUTION_API_URL && EVOLUTION_API_KEY) {
-      await fetch(
-        `${EVOLUTION_API_URL}/instance/logout/${imobiliaria.whatsapp_instance}`,
-        {
-          method: 'DELETE',
-          headers: { apikey: EVOLUTION_API_KEY },
-        }
-      ).catch(() => null);
-    }
-
-    await supabase
-      .from('imobiliarias')
-      .update({
-        whatsapp_status: 'disconnected',
-        whatsapp_number: null,
-      })
-      .eq('id', imobiliaria.id);
-
-    return NextResponse.json({ status: 'disconnected' });
-  } catch (err) {
-    console.error('Erro DELETE /api/whatsapp/qrcode:', err);
-    return NextResponse.json({ error: 'Erro ao desconectar instância' }, { status: 500 });
+    const qrcode = extractQr(connectPayload) || extractQr(createPayload);
+    const status = connectPayload.instance?.state || connectPayload.state || createPayload.instance?.state || "connecting";
+    return NextResponse.json({ qrcode, status, number: connectPayload.number || connectPayload.instance?.owner || "", instance });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Falha ao conectar com a Evolution API." }, { status: 502 });
   }
 }

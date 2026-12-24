@@ -1,4 +1,12 @@
-
 node_modules/
 .next/
+.next-verify/
+.next-dev/
+AGENTS.md
 .env
+.env.*
+!.env.example
+*.tsbuildinfo
+imobai-workflow-review.json
+.n8n-webhook-*.json
+.n8n-webhook-*.mjs
